@@ -1,0 +1,4 @@
+sherpa-onnx==2.0.4
+sherpa-onnx-core==2.0.4
+numpy==2.3.5
+praat-parselmouth==0.4.7

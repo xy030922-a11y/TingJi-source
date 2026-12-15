@@ -1,0 +1,29 @@
+听记 1.0 第三方组件说明
+
+本程序调用以下组件。各组件的声明及许可证按其自身条款适用。分发软件或模型前请一并查阅相应上游的使用与分发条件。
+
+Qt 6.12.0 · 动态链接的 Widgets、Multimedia、Svg 等模块
+https://www.qt.io/   https://code.qt.io/cgit/qt/
+Qt 许可文本见 licenses/Qt-LGPL-3.0.txt。Qt 的 DLL 与应用程序可分离和替换。
+Qt 媒体后端另带对应版本 FFmpeg 库。
+FFmpeg 7.1 full_build-shared（tools） · https://ffmpeg.org/   https://www.gyan.dev/ffmpeg/builds/
+许可文本见 licenses/ffmpeg-LICENSE.txt。
+Microsoft Visual C++ x64 Redistributable · https://visualstudio.microsoft.com/
+
+CPython 3.12.10 embeddable · https://www.python.org/ · runtime/LICENSE.txt
+NumPy 2.3.5 · https://numpy.org/
+Praat-Parselmouth 0.4.7 · https://github.com/YannickJadoul/Parselmouth
+sherpa-onnx 2.0.4 · https://github.com/k2-fsa/sherpa-onnx
+ONNX Runtime · https://github.com/microsoft/onnxruntime
+Python 包声明另见 runtime/Lib/site-packages 下的 .dist-info 目录及 licenses 文件夹。
+
+SenseVoice · https://github.com/FunAudioLLM/SenseVoice
+Silero VAD · https://github.com/snakers4/silero-vad
+pyannote segmentation 3.0 · https://huggingface.co/pyannote/segmentation-3.0
+3D-Speaker CAM++ · https://github.com/modelscope/3D-Speaker
+基础模型来源为 k2-fsa/sherpa-onnx 的公开 release。具体 URL、版本和 SHA-256 见 engine/assets.py。
+llama.cpp b13304 Vulkan x64 · https://github.com/ggml-org/llama.cpp/releases/tag/b13304
+LLVM OpenMP · llama/LICENSE-LLVM-OpenMP
+高精度扩展 Qwen3-ASR-1.7B Q8_0 + mmproj · https://modelscope.cn/models/ggml-org/Qwen3-ASR-1.7B-GGUF
+https://github.com/QwenLM/Qwen3-ASR
+
