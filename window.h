@@ -7,6 +7,11 @@
 #include <QTemporaryDir>
 #include <memory>
 class Cover;
+namespace ui {
+class ModeTabs;
+class Timeline;
+class DropArea;
+} // namespace ui
 struct Cue {
     qint64 a = 0, b = 0;
     QString who, text, reason, alt, chapter;
@@ -28,6 +33,7 @@ public:
     void openPath(const QString &path);
     void smoke(const QString &path, const QString &dir, const QString &mode);
     QStringList names() const;
+    QString searchTerm() const { return find->text().trimmed(); }
     QList<Cue> cues;
     int active = -1;
     void fail(QString message);
@@ -35,7 +41,9 @@ public:
 protected:
     void dragEnterEvent(QDragEnterEvent *) override;
     void dropEvent(QDropEvent *) override;
+    void dragLeaveEvent(QDragLeaveEvent *) override;
     void closeEvent(QCloseEvent *) override;
+    void resizeEvent(QResizeEvent *) override;
     bool eventFilter(QObject *, QEvent *) override;
 
 private:
@@ -66,11 +74,17 @@ private:
     QStackedWidget *preview = nullptr, *pages = nullptr;
     QVideoSink *video = nullptr;
     Cover *cover = nullptr;
-    QSlider *seek = nullptr;
+    ui::Timeline *seek = nullptr;
+    ui::ModeTabs *mode = nullptr;
+    ui::DropArea *dropArea = nullptr;
+    QWidget *editTools = nullptr, *footer = nullptr, *shortcuts = nullptr, *progressArea = nullptr;
+    QPushButton *theme = nullptr, *openProject = nullptr, *rewind = nullptr, *ahead = nullptr;
+    QLabel *phase = nullptr, *fileSummary = nullptr;
+    QProgressBar *mainProgress = nullptr;
     QLineEdit *find = nullptr;
     QTableWidget *table = nullptr;
     QProgressBar *progress = nullptr;
-    QComboBox *speed = nullptr, *mode = nullptr, *speakers = nullptr, *language = nullptr;
+    QComboBox *speed = nullptr, *speakers = nullptr, *language = nullptr;
     QCheckBox *green = nullptr;
     QPushButton *open = nullptr, *saveButton = nullptr, *exportButton = nullptr, *playback = nullptr,
                 *run = nullptr, *halt = nullptr, *reviewOnly = nullptr, *menuButton = nullptr,
@@ -81,4 +95,6 @@ private:
            *subtitle = nullptr;
     QMenu *actionMenu = nullptr;
     QTimer *resizeTimer = new QTimer(this);
+    QVBoxLayout *leftLayout = nullptr, *mediaLayout = nullptr, *settingsLayout = nullptr;
+    bool compact = false;
 };

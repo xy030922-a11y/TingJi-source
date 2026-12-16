@@ -6,6 +6,52 @@ using namespace ui;
 
 namespace {
 constexpr int TIME = 0, ROLE = 1, TEXT = 2, FLAG = 3;
+class MediaName final : public QLabel {
+public:
+    MediaName() : QLabel("媒体预览") {
+        setObjectName("head");
+        setTextFormat(Qt::PlainText);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setPen(color("heading"));
+        p.drawText(contentsRect(), Qt::AlignLeft | Qt::AlignVCenter,
+                   fontMetrics().elidedText(text(), Qt::ElideMiddle, contentsRect().width()));
+    }
+};
+// Use the same line breaks when measuring and painting, including mixed Chinese and long identifiers.
+int layoutText(const QString &s, const QFont &f, int width, QPainter *p = nullptr, QPoint pos = {},
+               int rowHeight = 0, const QString &query = {}) {
+    QTextLayout layout(s, f);
+    QTextOption opt;
+    opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    layout.setTextOption(opt);
+    layout.beginLayout();
+    qreal y = 0;
+    for (;;) {
+        auto line = layout.createLine();
+        if (!line.isValid())
+            break;
+        line.setLineWidth(qMax(35, width));
+        line.setPosition(QPointF(0, y));
+        y += line.height() + 3;
+    }
+    layout.endLayout();
+    const int height = qCeil(y) - 3;
+    if (p) {
+        QList<QTextLayout::FormatRange> hits;
+        if (!query.isEmpty()) {
+            QTextCharFormat style;
+            style.setBackground(QColor(dark() ? "#765527" : "#FFE69A"));
+            style.setForeground(QColor(dark() ? "#FFF1BF" : "#54380F"));
+            for (qsizetype at = 0; (at = s.indexOf(query, at, Qt::CaseInsensitive)) >= 0; at += query.size())
+                hits.push_back({int(at), int(query.size()), style});
+        }
+        layout.draw(p, pos + QPoint(0, (rowHeight - height) / 2), hits);
+    }
+    return height;
+}
+
 class Delegate final : public QStyledItemDelegate {
     Window *w;
 
@@ -15,44 +61,59 @@ public:
         p->save();
         const auto r = opt.rect;
         p->setClipRect(r);
-        auto s = idx.data().toString();
-        const bool selected = opt.state.testFlag(QStyle::State_Selected);
-        p->fillRect(r, selected ? QColor("#EBF7F4")
-                                : (opt.state.testFlag(QStyle::State_MouseOver) ? QColor("#F6FAFB")
-                                                                               : QColor("#FFFFFF")));
-        p->setPen(QColor("#E7EDF0"));
-        p->drawLine(r.bottomLeft(), r.bottomRight());
         p->setRenderHint(QPainter::Antialiasing);
+        const QString s = idx.data().toString();
+        const bool selected = opt.state.testFlag(QStyle::State_Selected);
+        const bool playing = w->active == idx.row();
+        const bool hover = opt.state.testFlag(QStyle::State_MouseOver);
+        p->fillRect(r, color(playing ? "accentWash" : selected ? "accentPale" : hover ? "hover" : "surface"));
+        p->setPen(color("line"));
+        p->drawLine(r.bottomLeft(), r.bottomRight());
         QFont f = opt.font;
-        f.setPixelSize(14);
+        f.setPixelSize(15);
         p->setFont(f);
         if (idx.column() == TIME) {
-            if (w->active == idx.row())
-                p->fillRect(QRect(r.left(), r.top() + 6, 3, r.height() - 12), QColor("#0D9584"));
+            if (playing || selected)
+                p->fillRect(QRect(r.left(), r.top() + 8, 3, r.height() - 16), color("accent"));
             f.setFamily("Consolas");
             f.setPixelSize(14);
             p->setFont(f);
-            p->setPen(QColor(selected ? "#08786B" : "#4C6B82"));
-            p->drawText(r, Qt::AlignCenter, s);
+            const QString ink = selected || playing || hover ? "accent" : "quiet";
+            mark(playing ? "go" : "play", ink, 14).paint(p, QRect(r.left() + 13, r.center().y() - 7, 14, 14));
+            p->setPen(color(ink));
+            p->drawText(r.adjusted(34, 0, -1, 0), Qt::AlignLeft | Qt::AlignVCenter, s);
         } else if (idx.column() == ROLE) {
-            const bool warm = (s == "女声" || s.endsWith(" 2") || s.endsWith(" 4"));
-            const QRect tile(r.x() + 4, r.center().y() - 13, r.width() - 8, 27);
-            p->setPen(Qt::NoPen);
-            p->setBrush(QColor(warm ? "#F2EDFC" : "#E4F4F1"));
-            p->drawRoundedRect(tile, 7, 7);
-            f.setPixelSize(12);
-            f.setWeight(QFont::DemiBold);
+            f.setPixelSize(13);
+            f.setWeight(QFont::Medium);
             p->setFont(f);
-            p->setPen(QColor(warm ? "#7252AA" : "#0A786F"));
-            p->drawText(tile, Qt::AlignCenter,
-                        QFontMetrics(f).elidedText(s, Qt::ElideRight, tile.width() - 6));
+            QFontMetrics fm(f);
+            const int width = qMin(r.width() - 8, fm.horizontalAdvance(s) + 33);
+            QRect tag(0, 0, width, 28);
+            tag.moveCenter(r.center());
+            p->setPen(Qt::NoPen);
+            p->setBrush(speakerColor(s, true));
+            p->drawRoundedRect(tag, 9, 9);
+            p->setBrush(speakerColor(s));
+            p->drawEllipse(QPointF(tag.x() + 12, tag.y() + 14), 3, 3);
+            p->setPen(speakerColor(s));
+            p->drawText(tag.adjusted(21, 0, -7, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                        fm.elidedText(s, Qt::ElideRight, width - 28));
         } else if (idx.column() == FLAG) {
             bool flag = idx.data(Qt::UserRole).toBool();
-            ui::mark(flag ? "flag" : "check", flag ? "#C07A20" : "#A4B7C0", 17)
-                .paint(p, QRect(r.center() - QPoint(8, 8), QSize(17, 17)));
+            if (flag || hover) {
+                p->setPen(Qt::NoPen);
+                p->setBrush(color(flag ? "honey" : "accentWash"));
+                p->drawRoundedRect(QRect(r.center() - QPoint(14, 14), QSize(29, 29)), 9, 9);
+            }
+            mark(flag ? "flag" : "check",
+                 flag    ? "amber"
+                 : hover ? "accent"
+                         : "faint",
+                 16)
+                .paint(p, QRect(r.center() - QPoint(8, 8), QSize(16, 16)));
         } else {
-            p->setPen(QColor("#21374A"));
-            p->drawText(r.adjusted(13, 6, -8, -6), Qt::AlignVCenter | Qt::TextWrapAnywhere, s);
+            p->setPen(color("body"));
+            layoutText(s, f, r.width() - 22, p, r.topLeft() + QPoint(12, 0), r.height(), w->searchTerm());
         }
         p->restore();
     }
@@ -105,8 +166,8 @@ Window::Window() {
     setWindowTitle("听记  ·  本地音视频转写");
     setAcceptDrops(true);
     const QSize available = QGuiApplication::primaryScreen()->availableGeometry().size();
-    setMinimumSize(940, 620);
-    resize(qBound(960, available.width() - 52, 1280), qBound(640, available.height() - 76, 824));
+    setMinimumSize(940, 610);
+    resize(qBound(960, available.width() - 52, 1300), qBound(620, available.height() - 66, 844));
     auto *central = new QWidget;
     setCentralWidget(central);
     auto *outer = new QVBoxLayout(central);
@@ -114,7 +175,7 @@ Window::Window() {
     outer->setSpacing(0);
     outer->addWidget(topBar());
     auto *split = new QSplitter;
-    split->setHandleWidth(16);
+    split->setHandleWidth(18);
     split->setChildrenCollapsible(false);
     auto *left = leftPane();
     auto *scroller = new QScrollArea;
@@ -123,24 +184,27 @@ Window::Window() {
     scroller->setStyleSheet("QScrollArea {background:transparent;border:none;} QScrollArea>QWidget>QWidget "
                             "{background:transparent;}");
     scroller->setWidget(left);
-    scroller->setMinimumWidth(326);
+    scroller->setMinimumWidth(346);
+    scroller->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroller->setMaximumWidth(570);
     split->addWidget(scroller);
     split->addWidget(rightPane());
     split->setStretchFactor(0, 0);
     split->setStretchFactor(1, 1);
-    split->setSizes({365, 850});
+    split->setSizes({390, 850});
     auto *body = line();
-    body->setContentsMargins(18, 16, 18, 13);
+    body->setContentsMargins(20, 18, 20, 12);
     body->addWidget(split);
     outer->addLayout(body, 1);
     auto *bottom = line(7);
     bottom->setContentsMargins(23, 0, 23, 12);
-    bottom->addWidget(icon("lock", "#748898", 14));
-    bottom->addWidget(label("本地处理  ·  音视频保留在本机", "small"));
+    bottom->addWidget(icon("safe", "green", 16));
+    bottom->addWidget(label("本地处理，音视频仅保留在本机", "small"));
     bottom->addStretch();
     status = label("就绪", "small");
-    bottom->addWidget(status);
+    status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    status->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    bottom->addWidget(status, 3);
     outer->addLayout(bottom);
     setupPlayer();
     auto key = [this](QString keys, auto f) {
@@ -180,29 +244,78 @@ Window::Window() {
     rebuild();
 }
 
+void Window::resizeEvent(QResizeEvent *event) {
+    QMainWindow::resizeEvent(event);
+    // Reserve room for the action button on small displays. The mode hint is still available on hover.
+    const bool small = event->size().height() < 765;
+    if (!leftLayout || small == compact)
+        return;
+    compact = small;
+    leftLayout->setSpacing(small ? 10 : 16);
+    mediaLayout->setContentsMargins(16, small ? 7 : 15, 16, small ? 8 : 16);
+    mediaLayout->setSpacing(small ? 4 : 9);
+    settingsLayout->setContentsMargins(16, small ? 7 : 13, 16, small ? 10 : 18);
+    settingsLayout->setSpacing(small ? 6 : 10);
+    preview->setMinimumHeight(small ? 68 : 122);
+    seek->setFixedHeight(small ? 24 : 32);
+    modeHint->setVisible(!small && !child);
+    shortcuts->setVisible(!small && !child);
+}
+
 QWidget *Window::topBar() {
     auto *bar = new QFrame;
     bar->setObjectName("bar");
     auto *row = new QHBoxLayout(bar);
-    row->setContentsMargins(22, 13, 22, 13);
+    row->setContentsMargins(23, 14, 22, 14);
     row->setSpacing(10);
     auto *logo = new QLabel;
-    logo->setPixmap(qApp->windowIcon().pixmap(36, 36));
+    logo->setPixmap(qApp->windowIcon().pixmap(39, 39));
     row->addWidget(logo);
     row->addWidget(label("听记", "title"));
-    row->addSpacing(4);
+    auto *divider = []() {
+        auto *l = new QFrame;
+        l->setFixedSize(1, 21);
+        l->setObjectName("rule");
+        return l;
+    }();
+    row->addSpacing(5);
+    row->addWidget(divider);
+    row->addSpacing(5);
     row->addWidget(label("音视频转写", "muted"));
     row->addStretch();
     open = btn(" 打开文件", "open");
     saveButton = btn(" 保存工程", "save");
     exportButton = btn(" 导出", "out", "primary", "white");
-    auto *help = btn({}, "help", "flat");
-    help->setToolTip("使用说明");
+    exportButton->setMinimumSize(87, 37);
+    theme = btn({}, dark() ? "sun" : "moon", "tool", "dim");
+    theme->setFixedSize(36, 36);
+    theme->setIconSize({20, 20});
+    const auto updateTheme = [this] {
+        theme->setIcon(mark(dark() ? "sun" : "moon", "dim"));
+        theme->setToolTip(dark() ? "切换为浅色模式" : "切换为深色模式");
+        theme->setAccessibleName(theme->toolTip());
+    };
+    updateTheme();
+    auto *help = btn({}, "help", "tool", "dim");
+    help->setFixedSize(36, 36);
     help->setIconSize({20, 20});
+    help->setToolTip("使用说明");
+    help->setAccessibleName("使用说明");
     row->addWidget(open);
     row->addWidget(saveButton);
     row->addWidget(exportButton);
+    row->addSpacing(5);
+    row->addWidget(theme);
     row->addWidget(help);
+    connect(theme, &QPushButton::clicked, this, [this, updateTheme] {
+        const bool night = !dark();
+        applyStyle(night);
+        updateTheme();
+        if (smokeDir.isEmpty())
+            QSettings().setValue("appearance/dark", night);
+        table->viewport()->update();
+        resizeTimer->start();
+    });
     connect(open, &QPushButton::clicked, this, [this] { choose(); });
     connect(saveButton, &QPushButton::clicked, this, [this] { save(); });
     connect(exportButton, &QPushButton::clicked, this, [this] { requestExport(); });
@@ -216,26 +329,31 @@ QWidget *Window::topBar() {
 QWidget *Window::leftPane() {
     auto *w = new QWidget;
     auto *col = new QVBoxLayout(w);
+    leftLayout = col;
     col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(13);
+    col->setSpacing(16);
     auto *main = new QFrame;
     main->setObjectName("card");
     auto *v = new QVBoxLayout(main);
-    v->setContentsMargins(16, 13, 16, 12);
+    mediaLayout = v;
+    v->setContentsMargins(16, 15, 16, 16);
     v->setSpacing(9);
-    auto *header = line();
+    auto *header = line(9);
     header->addWidget(icon("media"));
-    file = label("媒体预览", "head");
+    file = new MediaName;
     file->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    file->setMinimumHeight(30);
     header->addWidget(file, 1);
-    relink = btn("重新关联", {}, "flat");
+    relink = btn(" 重新关联", "link", "flat", "dim");
+    relink->setToolTip("重新关联原音视频");
     header->addWidget(relink);
     v->addLayout(header);
     preview = new QStackedWidget;
     cover = new Cover;
     video = new QVideoSink(this);
     preview->addWidget(cover);
-    preview->setMinimumHeight(135);
+    preview->setMinimumHeight(122);
+    preview->setMaximumHeight(380);
     preview->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     v->addWidget(preview, 1);
     cover->onClick = [this] {
@@ -245,23 +363,32 @@ QWidget *Window::leftPane() {
         } else
             playback->click();
     };
-    seek = new QSlider(Qt::Horizontal);
+    seek = new Timeline;
     seek->setRange(0, 0);
     seek->setCursor(Qt::PointingHandCursor);
     seek->installEventFilter(this);
     v->addWidget(seek);
     auto *controls = line(4);
-    auto *rewind = btn({}, "back", "flat"), *ahead = btn({}, "next", "flat");
+    rewind = btn({}, "back", "tool", "ink");
+    ahead = btn({}, "next", "tool", "ink");
     rewind->setToolTip("后退 5 秒");
     ahead->setToolTip("前进 5 秒");
+    for (auto *b : {rewind, ahead}) {
+        b->setFixedSize(30, 32);
+        b->setIconSize({20, 20});
+        b->setAccessibleName(b->toolTip());
+    }
     playback = btn({}, "play", "round", "white");
-    playback->setFixedSize(34, 34);
+    playback->setFixedSize(38, 38);
+    playback->setIconSize({18, 18});
     playback->setToolTip("播放 / 暂停   Ctrl+空格");
-    clockLabel = label("00:00:00 / 00:00:00", "small");
+    playback->setAccessibleName("播放或暂停");
+    clockLabel = label("00:00:00 / 00:00:00", "time");
     speed = combo({"0.5×", "0.75×", "1.0×", "1.25×", "1.5×", "2.0×"});
     speed->setCurrentIndex(2);
-    speed->setStyleSheet(
-        "QComboBox{padding:3px 4px;font-size:12px;min-width:55px;}QComboBox::drop-down{width:21px;}");
+    speed->setObjectName("speed");
+    speed->setFixedWidth(69);
+    speed->setToolTip("播放速度");
     controls->addWidget(rewind);
     controls->addWidget(playback);
     controls->addWidget(ahead);
@@ -292,40 +419,44 @@ QWidget *Window::leftPane() {
     auto *config = new QFrame;
     config->setObjectName("card");
     auto *form = new QVBoxLayout(config);
-    form->setContentsMargins(16, 13, 16, 16);
+    settingsLayout = form;
+    form->setContentsMargins(16, 13, 16, 18);
     form->setSpacing(10);
     auto *head = line();
     head->addWidget(icon("tune"));
     head->addWidget(label("转写设置", "head"));
     head->addStretch();
-    dictionary = btn(" 术语表", "book", "flat", "#0A8275");
+    dictionary = btn(" 术语表", "book", "link", "accent");
     head->addWidget(dictionary);
     form->addLayout(head);
-    mode = combo({"快速  ·  仅转文字", "标准  ·  区分说话人", "高精度  ·  双模型复听"});
-    mode->setCurrentIndex(1);
-    speakers = combo({"一男一女", "两人  ·  按编号区分", "三人", "四人", "自动估计人数", "单人  ·  不区分"});
-    language = combo({"普通话", "自动识别", "英语", "日语", "韩语", "粤语"});
-    auto field = [&](QString text, QComboBox *c) {
-        auto *h = line(5);
-        auto *l = label(text);
-        l->setFixedWidth(63);
-        h->addWidget(l);
-        h->addWidget(c, 1);
-        form->addLayout(h);
-    };
-    field("模式", mode);
-    field("说话人", speakers);
-    field("语言", language);
-    green = new QCheckBox("参考双人视频的发言绿框");
-    form->addWidget(green);
-    green->setToolTip("仅在左右两人的绿框与声纹对应可靠时用于标记冲突，额外耗时。");
+    mode = new ModeTabs;
+    form->addWidget(mode);
     modeHint = label({}, "hint");
     modeHint->setWordWrap(true);
-    modeHint->setMinimumHeight(46);
+    modeHint->setMinimumHeight(34);
     form->addWidget(modeHint);
+
+    speakers = combo({"一男一女", "两人 · 按编号", "三人", "四人", "自动估计人数", "单人 · 不区分"});
+    language = combo({"普通话", "自动识别", "英语", "日语", "韩语", "粤语"});
+    auto *fields = line(13);
+    auto field = [&](QString text, QComboBox *c) {
+        auto *stack = new QVBoxLayout;
+        stack->setSpacing(7);
+        stack->addWidget(label(text, "field"));
+        c->setAccessibleName(text);
+        c->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        stack->addWidget(c);
+        fields->addLayout(stack, 1);
+    };
+    field("说话人", speakers);
+    field("识别语言", language);
+    form->addLayout(fields);
+    green = toggle("参考双人视频的发言绿框");
+    form->addWidget(green);
+    green->setToolTip("用视频里的发言绿框辅助检查说话人，处理时间会稍长。");
     progress = new QProgressBar;
     progress->setTextVisible(false);
-    progress->setFixedHeight(6);
+    progress->setFixedHeight(8);
     progress->hide();
     form->addWidget(progress);
     percentage = label({}, "teal");
@@ -333,9 +464,10 @@ QWidget *Window::leftPane() {
     percentage->hide();
     form->addWidget(percentage);
     run = btn(" 开始转写", "go", "primary", "white");
-    run->setMinimumHeight(25);
+    run->setStyleSheet("font-size:15px;min-height:30px;");
     run->setIconSize({20, 20});
-    halt = btn(" 取消任务", "stop", "danger", "#BA4645");
+    halt = btn(" 取消任务", "stop", "danger", "red");
+    halt->setFixedHeight(42);
     halt->hide();
     form->addWidget(run);
     form->addWidget(halt);
@@ -343,12 +475,14 @@ QWidget *Window::leftPane() {
     connect(dictionary, &QPushButton::clicked, this, [this] { editTerms(); });
     connect(run, &QPushButton::clicked, this, [this] { start(); });
     connect(halt, &QPushButton::clicked, this, [this] { cancel(); });
-    for (auto *c : {mode, speakers, language})
-        connect(c, &QComboBox::currentIndexChanged, this, [this] {
-            updateMode();
-            if (!loading && !cues.isEmpty())
-                dirty();
-        });
+    auto changedSetting = [this] {
+        updateMode();
+        if (!loading && !cues.isEmpty())
+            dirty();
+    };
+    mode->changed = changedSetting;
+    for (auto *c : {speakers, language})
+        connect(c, &QComboBox::currentIndexChanged, this, changedSetting);
     connect(green, &QCheckBox::toggled, this, [this] {
         if (!loading && !cues.isEmpty())
             dirty();
@@ -363,47 +497,114 @@ QWidget *Window::rightPane() {
     v->setContentsMargins(0, 0, 0, 0);
     v->setSpacing(0);
     auto *top = line(9);
+    top->addWidget(icon("text", "accent", 20));
     top->addWidget(label("转写稿", "head"));
     badge = label("0 条", "badge");
-    top->addWidget(badge);
-    top->addStretch();
+    top->addWidget(badge, 0, Qt::AlignVCenter);
+    top->addStretch(1);
+    auto *tools = line(9);
     find = new QLineEdit;
-    find->addAction(mark("search", "#687D8C"), QLineEdit::LeadingPosition);
+    find->setObjectName("search");
+    find->addAction(mark("search", "quiet"), QLineEdit::LeadingPosition);
     find->setPlaceholderText("搜索文字或说话人");
     find->setClearButtonEnabled(true);
-    find->setMinimumWidth(140);
-    find->setMaximumWidth(225);
-    top->addWidget(find, 1);
-    reviewOnly = btn(" 待复核", "flag", "filter", "#AC7331");
+    find->setMinimumWidth(100);
+    find->setMaximumWidth(236);
+    tools->addWidget(find, 1);
+    reviewOnly = btn(" 待复核", "flag", "filter", "amber");
     reviewOnly->setCheckable(true);
-    top->addWidget(reviewOnly);
+    tools->addWidget(reviewOnly);
     menuButton = btn(" 编辑", "edit", "filter");
-    top->addWidget(menuButton);
-    v->addWidget(space(top, 18, 15));
-    v->addWidget(rule());
+    tools->addWidget(menuButton);
+    editTools = space(tools, 0, 0);
+    editTools->setMaximumWidth(442);
+    top->addWidget(editTools, 6);
+    fileSummary = label("等待导入", "small");
+    top->addWidget(fileSummary);
+    auto *header = space(top, 22, 0);
+    header->setFixedHeight(69);
+    v->addWidget(header);
     pages = new QStackedWidget;
     v->addWidget(pages, 1);
+
     auto *empty = new QWidget;
-    auto *zero = new QVBoxLayout(empty);
-    zero->setSpacing(14);
-    zero->addStretch(4);
-    auto *emblem = new QLabel;
-    emblem->setFixedSize(80, 80);
-    emblem->setAlignment(Qt::AlignCenter);
-    emblem->setStyleSheet("background:#E5F5F0;border-radius:25px;");
-    emblem->setPixmap(mark("text", "#128A7C", 39).pixmap(39, 39));
-    zero->addWidget(emblem, 0, Qt::AlignHCenter);
-    emptyTitle = label("从一段录音开始", "hero");
-    zero->addWidget(emptyTitle, 0, Qt::AlignHCenter);
-    emptyBody = label("导入会议视频或录音，转写稿会显示在这里。");
-    emptyBody->setAlignment(Qt::AlignCenter);
-    zero->addWidget(emptyBody, 0, Qt::AlignHCenter);
-    zero->addSpacing(5);
-    importBtn = btn(" 导入音视频", "plus", "primary", "white");
-    importBtn->setMinimumWidth(145);
-    importBtn->setMinimumHeight(25);
-    zero->addWidget(importBtn, 0, Qt::AlignHCenter);
+    auto *padding = new QVBoxLayout(empty);
+    padding->setContentsMargins(20, 0, 20, 17);
+    padding->setSpacing(0);
+    dropArea = new DropArea;
+    auto *zero = new QVBoxLayout(dropArea);
+    zero->setContentsMargins(14, 14, 14, 16);
+    zero->setSpacing(0);
     zero->addStretch(5);
+    zero->addWidget(new Illustration, 10);
+    zero->addSpacing(11);
+    emptyTitle = label({}, "hero");
+    emptyTitle->setAlignment(Qt::AlignCenter);
+    emptyTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
+    zero->addWidget(emptyTitle);
+    zero->addSpacing(12);
+    emptyBody = label({}, "muted");
+    emptyBody->setAlignment(Qt::AlignCenter);
+    emptyBody->setWordWrap(true);
+    zero->addWidget(emptyBody);
+    zero->addSpacing(25);
+    auto *actions = line(12);
+    importBtn = btn(" 选择音视频", "upload", "primary", "white");
+    importBtn->setMinimumWidth(146);
+    openProject = btn(" 打开工程", "open");
+    openProject->setMinimumWidth(130);
+    for (auto *b : {importBtn, openProject})
+        b->setStyleSheet("min-height:28px;font-size:14px;");
+    actions->addStretch();
+    actions->addWidget(importBtn);
+    actions->addWidget(openProject);
+    actions->addStretch();
+    zero->addLayout(actions);
+    connect(openProject, &QPushButton::clicked, this, [this] {
+        if (child)
+            return;
+        if (!source.isEmpty()) {
+            choose();
+            return;
+        }
+        const auto s = QFileDialog::getOpenFileName(this, "打开已有工程", QFileInfo(source).absolutePath(),
+                                                    "听记工程 (*.tingji)");
+        if (!s.isEmpty())
+            openPath(s);
+    });
+    auto *note = new QVBoxLayout;
+    note->setSpacing(11);
+    mainProgress = new QProgressBar;
+    mainProgress->setTextVisible(false);
+    mainProgress->setFixedHeight(8);
+    phase = label({}, "teal");
+    phase->setAlignment(Qt::AlignCenter);
+    note->addWidget(mainProgress);
+    note->addWidget(phase);
+    progressArea = space(note, 0, 0);
+    progressArea->setMaximumWidth(360);
+    progressArea->setMinimumWidth(280);
+    zero->addWidget(progressArea, 0, Qt::AlignHCenter);
+    connect(progress, &QProgressBar::valueChanged, mainProgress, &QProgressBar::setValue);
+    zero->addStretch(7);
+    padding->addWidget(dropArea, 1);
+
+    auto *shortRow = line(7);
+    shortRow->addStretch();
+    auto hotkey = [&](QString key, QString title) {
+        shortRow->addWidget(label(key, "key"), 0, Qt::AlignVCenter);
+        shortRow->addWidget(label(title, "small"));
+    };
+    hotkey("Ctrl + O", "打开");
+    shortRow->addSpacing(13);
+    hotkey("Ctrl + Space", "播放 / 暂停");
+    shortRow->addSpacing(13);
+    hotkey("Ctrl + S", "保存");
+    shortRow->addStretch();
+    shortcuts = space(shortRow, 0, 0);
+    shortcuts->setFixedHeight(35);
+    padding->addSpacing(14);
+    padding->addWidget(shortcuts);
     pages->addWidget(empty);
     table = new QTableWidget;
     table->setColumnCount(4);
@@ -420,9 +621,15 @@ QWidget *Window::rightPane() {
     hh->setSectionResizeMode(QHeaderView::Fixed);
     hh->setSectionResizeMode(TEXT, QHeaderView::Stretch);
     hh->setMinimumSectionSize(34);
-    table->setColumnWidth(TIME, 93);
-    table->setColumnWidth(ROLE, 88);
-    table->setColumnWidth(FLAG, 56);
+    table->setColumnWidth(TIME, 109);
+    table->setColumnWidth(ROLE, 90);
+    table->setColumnWidth(FLAG, 63);
+    table->setMouseTracking(true);
+    table->viewport()->installEventFilter(this);
+    for (int c = 0; c < 4; ++c)
+        table->horizontalHeaderItem(c)->setTextAlignment(Qt::AlignCenter);
+    table->horizontalHeaderItem(TEXT)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    table->horizontalHeaderItem(TEXT)->setText("  发言内容");
     table->setItemDelegate(new Delegate(this));
     table->setContextMenuPolicy(Qt::CustomContextMenu);
     pages->addWidget(table);
@@ -434,9 +641,11 @@ QWidget *Window::rightPane() {
     auto *hl = line(5);
     detail = label("点击时间回听单句，双击说话人或文字进行修改。", "muted");
     detail->setWordWrap(true);
+    hl->addWidget(icon("headset", "accent", 17));
+    hl->addSpacing(4);
     hl->addWidget(detail, 1);
-    swap = btn("采用备选", {}, "flat");
-    accept = btn(" 通过并继续", "check", "flat", "#0A8275");
+    swap = btn("采用备选", {}, "btn");
+    accept = btn(" 通过并继续", "check", "confirm", "accent");
     hl->addWidget(swap);
     hl->addWidget(accept);
     lv->addLayout(hl);
@@ -446,7 +655,8 @@ QWidget *Window::rightPane() {
     lv->addWidget(subtitle);
     auto *wrap = line();
     wrap->addWidget(lower);
-    v->addWidget(space(wrap, 12, 11));
+    footer = space(wrap, 14, 12);
+    v->addWidget(footer);
     actionMenu = new QMenu(this);
     menuButton->setMenu(actionMenu);
     auto action = [this](QString s, auto fn) {
@@ -465,7 +675,7 @@ QWidget *Window::rightPane() {
         if (source.isEmpty())
             choose();
         else
-            start();
+            playback->click();
     });
     connect(find, &QLineEdit::textChanged, this, [this] { filter(); });
     connect(reviewOnly, &QPushButton::toggled, this, [this] { filter(); });
@@ -555,6 +765,11 @@ void Window::setupPlayer() {
     });
     connect(player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState s) {
         playback->setIcon(mark(s == QMediaPlayer::PlayingState ? "pause" : "play", "white"));
+        if (cues.isEmpty() && !source.isEmpty()) {
+            const bool playing = s == QMediaPlayer::PlayingState;
+            importBtn->setText(playing ? " 暂停预览" : " 播放预览");
+            importBtn->setIcon(mark(playing ? "pause" : "play", "white"));
+        }
     });
     connect(player, &QMediaPlayer::durationChanged, this, [this](qint64 ms) {
         seek->setRange(0, int(ms));
@@ -591,6 +806,11 @@ void Window::setupPlayer() {
     });
 }
 bool Window::eventFilter(QObject *o, QEvent *e) {
+    if (e->type() == QEvent::MouseMove && table && o == table->viewport()) {
+        const auto idx = table->indexAt(static_cast<QMouseEvent *>(e)->pos());
+        table->viewport()->setCursor(idx.column() == TIME || idx.column() == FLAG ? Qt::PointingHandCursor
+                                                                                  : Qt::ArrowCursor);
+    }
     if (o == seek && e->type() == QEvent::MouseButtonPress) {
         auto *ev = static_cast<QMouseEvent *>(e);
         stopAt = -1;
@@ -627,6 +847,7 @@ void Window::setMedia(QString path) {
     file->setToolTip(QDir::toNativeSeparators(source));
     const bool ok = QFileInfo(source).isFile();
     player->setSource(ok ? QUrl::fromLocalFile(path) : QUrl());
+    seek->load(ok ? path : QString());
     playback->setEnabled(ok);
     seek->setEnabled(ok);
     refreshVideo();
@@ -724,22 +945,20 @@ void Window::rebuild(int row) {
 }
 void Window::fitRows() {
     QFont f = table->font();
-    f.setPixelSize(14);
-    QFontMetrics fm(f);
-    int width = qMax(60, table->columnWidth(TEXT) - 24);
+    f.setPixelSize(15);
+    int width = qMax(35, table->columnWidth(TEXT) - 22);
     table->setUpdatesEnabled(false);
     for (int i = 0; i < cues.size(); ++i) {
         if (table->isRowHidden(i))
             continue;
-        auto box = fm.boundingRect(QRect(0, 0, width, 10000), Qt::TextWrapAnywhere, cues[i].text);
-        table->setRowHeight(i, qMax(54, box.height() + 25));
+        table->setRowHeight(i, qMax(56, layoutText(cues[i].text, f, width) + 26));
     }
     table->setUpdatesEnabled(true);
 }
 void Window::filter() {
     if (loading)
         return;
-    const QString key = find->text().trimmed();
+    const QString key = searchTerm();
     int first = -1;
     for (int i = 0; i < cues.size(); ++i) {
         const auto &r = cues[i];
@@ -754,6 +973,7 @@ void Window::filter() {
     if ((now >= 0 && table->isRowHidden(now)) || (now < 0 && (!key.isEmpty() || reviewOnly->isChecked())))
         table->setCurrentCell(first, first < 0 ? -1 : TEXT);
     count();
+    table->viewport()->update();
     updateDetail();
     resizeTimer->start();
 }
@@ -797,6 +1017,7 @@ void Window::updateDetail() {
     detail->setText(stamp(cue.a) + " – " + stamp(cue.b) + "    " +
                     (cue.review ? (cue.reason.isEmpty() ? "待复核" : cue.reason) : "已确认"));
     subtitle->setText("备选    " + cue.alt.left(300));
+    subtitle->setToolTip(cue.alt);
 }
 
 void Window::editTerms() {
@@ -989,7 +1210,7 @@ void Window::showHelp() {
     auto *v = new QVBoxLayout(&dlg);
     v->setContentsMargins(21, 20, 21, 20);
     v->setSpacing(14);
-    v->addWidget(label("听记    1.0    /    本地音视频转写", "head"));
+    v->addWidget(label("听记    1.1    /    本地音视频转写", "head"));
     auto *help = new QPlainTextEdit;
     help->setReadOnly(true);
     QFile f(appDir() + "/使用说明.txt");

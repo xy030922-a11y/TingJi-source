@@ -176,10 +176,20 @@ void Window::openPath(const QString &path) {
     updateMode();
 }
 void Window::dragEnterEvent(QDragEnterEvent *e) {
-    if (!child && e->mimeData()->hasUrls() && e->mimeData()->urls().first().isLocalFile())
+    if (!child && e->mimeData()->hasUrls() && e->mimeData()->urls().first().isLocalFile()) {
+        dropArea->drag = true;
+        dropArea->update();
         e->acceptProposedAction();
+    }
+}
+void Window::dragLeaveEvent(QDragLeaveEvent *e) {
+    dropArea->drag = false;
+    dropArea->update();
+    e->accept();
 }
 void Window::dropEvent(QDropEvent *e) {
+    dropArea->drag = false;
+    dropArea->update();
     if (!child && e->mimeData()->hasUrls()) {
         openPath(e->mimeData()->urls().first().toLocalFile());
         e->acceptProposedAction();
@@ -197,6 +207,7 @@ void Window::updateMode() {
         hint = highReady() ? "Qwen3-ASR 已就绪。两次识别差异较大时会提示复核。"
                            : "首次使用需要下载 2.52 GB 高精度模型，下载后可离线使用。";
     modeHint->setText(hint);
+    mode->setToolTip(hint);
     dictionary->setText(terms.isEmpty() ? " 术语表" : QString(" 术语表 (%1)").arg(terms.count('\n') + 1));
     updateControls();
 }
@@ -225,18 +236,37 @@ void Window::updateControls() {
     halt->setVisible(!free && op != "export");
     percentage->setVisible(!free);
     progress->setVisible(!free);
-    modeHint->setVisible(free);
+    modeHint->setVisible(free && !compact);
     table->setEditTriggers(free ? QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed
                                 : QAbstractItemView::NoEditTriggers);
+    rewind->setEnabled(exists);
+    ahead->setEnabled(exists);
+    speed->setEnabled(exists);
+    badge->setVisible(has);
+    editTools->setVisible(has);
+    footer->setVisible(has);
+    fileSummary->setVisible(!has);
     if (!has) {
-        emptyTitle->setText(!free ? (op == "download" ? "正在准备高精度模型" : "正在转写")
-                                  : (exists ? "文件已就绪" : "从一段录音开始"));
-        emptyBody->setText(!free ? "可以继续预览原片。进度显示在左下方。"
-                                 : (exists ? "确认左侧的说话人和语言设置后，即可开始。"
-                                           : "导入会议视频或录音，转写稿会显示在这里。"));
+        fileSummary->setText(free ? (exists ? "准备就绪" : "等待导入") : "处理中");
+        emptyTitle->setText(!free ? (op == "download" ? "准备高精度模型" : "正在转写")
+                                  : (exists ? "文件已就绪" : "将音视频拖到这里"));
+        const auto selectedMode = QStringList{"快速", "标准", "高精度"}.value(mode->currentIndex());
+        const auto parameters = selectedMode + "模式   ·   " +
+                                (fast ? "不区分说话人" : speakers->currentText()) + "   ·   " +
+                                language->currentText();
+        emptyBody->setText(!free    ? "处理期间可继续预览原文件"
+                           : exists ? parameters
+                                    : "支持 MP4、MOV、MP3、WAV 等常用音视频格式");
+        shortcuts->setVisible(free && !compact);
+        openProject->setVisible(free);
+        openProject->setText(exists ? " 更换文件" : " 打开工程");
         importBtn->setVisible(free);
-        importBtn->setText(exists ? run->text() : " 导入音视频");
-        importBtn->setIcon(mark(exists ? "go" : "plus", "white"));
+        const bool playing = player->playbackState() == QMediaPlayer::PlayingState;
+        importBtn->setText(exists ? (playing ? " 暂停预览" : " 播放预览") : " 选择音视频");
+        importBtn->setIcon(mark(exists ? (playing ? "pause" : "play") : "upload", "white"));
+        progressArea->setVisible(!free);
+        if (!free)
+            phase->setText("准备中…");
     }
     updateDetail();
 }
@@ -427,6 +457,7 @@ void Window::pipe() {
         int pct = msg["percent"].toInt();
         progress->setValue(pct);
         status->setText(stage);
+        phase->setText(QString("%1%   %2").arg(pct).arg(stage));
         percentage->setText(QString("%1%   %2").arg(pct).arg(stage));
         if (msg.contains("error"))
             jobError = msg["error"].toString();
@@ -557,13 +588,22 @@ void Window::smoke(const QString &path, const QString &dir, const QString &m) {
     openPath(path);
     if (source.isEmpty())
         return;
-    mode->setCurrentIndex(qMax(0, int(modes.indexOf(m))));
+    if (modes.contains(m))
+        mode->setCurrentIndex(int(modes.indexOf(m)));
     if (qEnvironmentVariableIsSet("TINGJI_CHECK_TILES"))
         green->setChecked(true);
     if (m == "ui" && !cues.isEmpty()) {
         QTimer::singleShot(1200, this, [this] {
             if (player->duration() <= 0)
                 return fail("媒体预览不可用");
+            const auto savedMode = mode->currentIndex();
+            const bool originalTheme = dark();
+            theme->click();
+            if (dark() == originalTheme)
+                return fail("外观切换异常");
+            theme->click();
+            if (dark() != originalTheme || mode->currentIndex() != savedMode)
+                return fail("切换后状态异常");
             const auto initial = cues[0].text;
             table->item(0, 2)->setText(initial + "校对测试");
             find->setText("校对测试");
@@ -591,6 +631,7 @@ void Window::smoke(const QString &path, const QString &dir, const QString &m) {
                     if (cues[0].b - cues[0].a < 2000 && player->playbackState() == QMediaPlayer::PlayingState)
                         return fail("单句自动暂停异常");
                     player->pause();
+                    grab().save(smokeDir + "/paused.png");
                     if (!saveTo(smokeDir + "/edited.tingji"))
                         return;
                     doExport(smokeDir + "/test", QJsonArray{"docx", "txt", "srt", "vtt"});

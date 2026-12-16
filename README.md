@@ -6,7 +6,8 @@ Windows x64 的本地录音和视频转写工具。操作方法见 [使用说明
 
 | 文件 | 用途 |
 | --- | --- |
-| main.cpp、window.cpp、design.h | Qt 桌面界面、媒体播放、逐句校对、快捷键 |
+| main.cpp、window.cpp | Qt 桌面界面、媒体播放、逐句校对、快捷键 |
+| design.h、design.cpp | 深浅主题、矢量图形、转写模式切换和音频波形时间轴 |
 | tasks.cpp、window.h | 工程读写、进度、取消任务、子进程管理 |
 | engine/worker.py | 每项任务的入口，通过 UTF-8 JSON 和桌面端通信 |
 | engine/audio.py | FFmpeg 解码、语音检测、声纹分组、音高估算、绿框辅助检查 |
